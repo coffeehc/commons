@@ -150,11 +150,11 @@ func (queue *diskQueue) reconcileStorage(metadataLoaded bool) (bool, error) {
 		if fileNum == queue.writeFileNum {
 			startPosition = queue.writePosition
 		}
-		endPosition, messageCount, repaired, scanErr := queue.scanSegment(fileNum, startPosition)
+		endPosition, messageCount, scanErr := queue.scanSegment(fileNum, startPosition)
 		if scanErr != nil {
 			return false, scanErr
 		}
-		if fileNum > queue.writeFileNum || endPosition != queue.writePosition || messageCount > 0 || repaired {
+		if fileNum > queue.writeFileNum || endPosition != queue.writePosition || messageCount > 0 {
 			changed = true
 		}
 		queue.writeFileNum = fileNum
@@ -206,15 +206,9 @@ func (queue *diskQueue) rebuildFromSegments(segments []int64) error {
 	queue.writePosition = 0
 	firstReadable := int64(-1)
 	for _, fileNum := range segments {
-		endPosition, messageCount, repaired, err := queue.scanSegment(fileNum, 0)
+		endPosition, messageCount, err := queue.scanSegment(fileNum, 0)
 		if err != nil {
 			return err
-		}
-		if repaired {
-			log.Warn("修复本地磁盘队列 segment 尾部",
-				zap.String("queue", queue.name),
-				zap.Int64("segment", fileNum),
-			)
 		}
 		if firstReadable < 0 && messageCount > 0 {
 			firstReadable = fileNum
@@ -232,45 +226,42 @@ func (queue *diskQueue) rebuildFromSegments(segments []int64) error {
 	return nil
 }
 
-// scanSegment 校验从 startPosition 开始的消息帧，并截断崩溃留下的不完整尾部。
-func (queue *diskQueue) scanSegment(fileNum, startPosition int64) (int64, int64, bool, error) {
-	file, err := os.OpenFile(queue.segmentPath(fileNum), os.O_RDWR, 0o600)
+// scanSegment 恢复时只读检查，旧配置和中段损坏均可能导致长度异常。
+func (queue *diskQueue) scanSegment(fileNum, startPosition int64) (int64, int64, error) {
+	file, err := os.Open(queue.segmentPath(fileNum))
 	if err != nil {
-		return 0, 0, false, fmt.Errorf("打开队列 segment %d 失败: %w", fileNum, err)
+		return 0, 0, err
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
-		return 0, 0, false, err
+		return 0, 0, err
 	}
-	if startPosition < 0 || startPosition > info.Size() {
-		return 0, 0, false, fmt.Errorf("segment %d 起始位置 %d 超出文件大小 %d", fileNum, startPosition, info.Size())
+	end, count, err := queue.scanFrames(file, startPosition, info.Size())
+	if err != nil {
+		return 0, 0, fmt.Errorf("队列分段 %d 校验失败: %w", fileNum, err)
 	}
-	position := startPosition
-	messageCount := int64(0)
-	header := make([]byte, 4)
-	for position < info.Size() {
-		if info.Size()-position < 4 {
-			if err = file.Truncate(position); err != nil {
-				return 0, 0, false, err
-			}
-			return position, messageCount, true, file.Sync()
-		}
-		if _, err = file.ReadAt(header, position); err != nil {
-			return 0, 0, false, err
-		}
-		messageSize := int32(binary.BigEndian.Uint32(header))
-		if messageSize < queue.config.minMessageSize || messageSize > queue.config.maxMessageSize ||
-			position+4+int64(messageSize) > info.Size() {
-			if err = file.Truncate(position); err != nil {
-				return 0, 0, false, err
-			}
-			return position, messageCount, true, file.Sync()
-		}
-		position += 4 + int64(messageSize)
-		messageCount++
+	return end, count, nil
+}
+
+func (queue *diskQueue) scanFrames(file io.ReaderAt, position, size int64) (int64, int64, error) {
+	if position < 0 || position > size {
+		return 0, 0, fmt.Errorf("无效起始位置 %d", position)
 	}
-	return position, messageCount, false, nil
+	var count int64
+	var header [4]byte
+	for position < size {
+		if _, err := file.ReadAt(header[:], position); err != nil {
+			return 0, 0, fmt.Errorf("位置 %d 消息头不完整: %w", position, err)
+		}
+		n := int32(binary.BigEndian.Uint32(header[:]))
+		if n < queue.config.minMessageSize || n > queue.config.maxMessageSize || int64(n) > size-position-4 {
+			return 0, 0, fmt.Errorf("位置 %d 消息长度 %d 异常，原文件已保留", position, n)
+		}
+		position += 4 + int64(n)
+		count++
+	}
+	return position, count, nil
 }
 
 func (queue *diskQueue) writeMessage(message []byte) error {

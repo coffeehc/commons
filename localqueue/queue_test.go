@@ -116,7 +116,7 @@ func TestQueueRecoversFramesAfterStaleMetadata(t *testing.T) {
 	}
 }
 
-func TestQueueTruncatesIncompleteSegmentTail(t *testing.T) {
+func TestQueueRejectsIncompleteSegmentTail(t *testing.T) {
 	queueDir := t.TempDir()
 	queueName := "partial"
 	segmentPath := filepath.Join(queueDir, queueName+".diskqueue.000000.dat")
@@ -136,22 +136,29 @@ func TestQueueTruncatesIncompleteSegmentTail(t *testing.T) {
 		t.Fatalf("Close() error = %v", err)
 	}
 
-	queue := NewQueue(queueName, queueDir)
-	t.Cleanup(func() {
-		_ = queue.Delete()
-	})
-	if depth := queue.Depth(); depth != 1 {
-		t.Fatalf("recovered Depth() = %d, want 1", depth)
+	if _, err := Open(queueName, queueDir); err == nil {
+		t.Fatal("不应打开截断消息")
 	}
 	info, err := os.Stat(segmentPath)
-	if err != nil {
-		t.Fatalf("Stat() error = %v", err)
+	if err != nil || info.Size() != validSize+int64(len(partial)) {
+		t.Fatal("原文件发生变化", err)
 	}
-	if info.Size() != validSize {
-		t.Fatalf("repaired segment size = %d, want %d", info.Size(), validSize)
+}
+
+func TestReadOnlyScan(t *testing.T) {
+	q := diskQueue{config: queueConfig{minMessageSize: 1, maxMessageSize: 2}}
+	data := []byte{0, 0, 0, 1, 9, 0, 0, 0, 1, 8}
+	if end, n, err := q.scanFrames(bytes.NewReader(data), 0, 10); err != nil || end != 10 || n != 2 {
+		t.Fatal(end, n, err)
 	}
-	if message := receiveMessage(t, queue); string(message) != "valid" {
-		t.Fatalf("ReadChan() = %q, want valid", message)
+	for _, size := range []int64{3, 4, 7, 9} {
+		if _, _, err := q.scanFrames(bytes.NewReader(data[:size]), 0, size); err == nil {
+			t.Fatal(size)
+		}
+	}
+	data[3] = 3
+	if _, _, err := q.scanFrames(bytes.NewReader(data), 0, 10); err == nil {
+		t.Fatal("配置冲突不能跳过后续帧")
 	}
 }
 

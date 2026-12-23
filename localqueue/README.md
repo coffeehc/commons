@@ -1,14 +1,3 @@
-# localqueue
+# 旧版磁盘 FIFO
 
-A disk FIFO storage tool, used by embedded MQ. It owns segment/checkpoint files
-and one directory/name lock. It supplies raw Put/ReadChan/Depth; acknowledgement,
-leases, retries and business payload interpretation belong to the MQ service.
-
-Open and OpenWithConfig report initialization errors immediately. NewQueue keeps
-the existing source API. Framing and metadata stay unchanged. Close and Delete
-release ownership safely; terminal calls can be repeated. Put success means a
-frame write, with checkpoint synchronization governed by SyncEvery/SyncTimeout.
-
-Regression tests use disposable directories and cover ownership conflicts,
-recovery, durability bounds and concurrent shutdown. No deployment configuration
-or consumer service is changed by this tool update.
+仅供存量队列退出时使用。恢复扫描只读校验分段，消息头、长度或边界异常时 Open 返回错误。保留原文件，先核对写入时的长度配置和备份，禁止直接截断。BaseService 的 embeddedmqservice 使用独立消息格式，不能接管这个目录。
