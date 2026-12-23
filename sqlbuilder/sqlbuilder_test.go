@@ -17,7 +17,10 @@ func TestBuildQueryQuotesReservedIdentifiers(t *testing.T) {
 		ReturnTotal:     true,
 	}
 
-	pageSQL, totalSQL := BuildQuery("id,group", "user", 100, query, nil)
+	pageSQL, totalSQL, err := BuildQuery("id,group", "user", 100, query, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, fragment := range []string{"select `id`,`group`", "from `user`", "where `group` = ?", "order by `group` desc", "limit ? OFFSET ?"} {
 		if !strings.Contains(pageSQL.Sql, fragment) {
 			t.Fatalf("BuildQuery() SQL = %q, missing %q", pageSQL.Sql, fragment)
@@ -32,19 +35,25 @@ func TestBuildQueryQuotesReservedIdentifiers(t *testing.T) {
 }
 
 func TestBuildQueryPreservesProjectionExpressions(t *testing.T) {
-	pageSQL, _ := BuildQuery("count(*)", "user", 100, &Query{}, nil)
+	pageSQL, totalSQL, err := BuildQuery("count(*)", "user", 100, &Query{}, nil)
+	if err != nil || totalSQL != nil {
+		t.Fatalf("未请求计数却得到 %v，错误 %v", totalSQL, err)
+	}
 	if !strings.Contains(pageSQL.Sql, "select count(*) from `user`") {
 		t.Fatalf("BuildQuery() SQL = %q", pageSQL.Sql)
 	}
 }
 
 func TestBuildQueryQuotesJoinIdentifiers(t *testing.T) {
-	pageSQL, _ := BuildQuery("id,group.name", "user", 100, &Query{}, &JoinCondition{
+	pageSQL, _, err := BuildQuery("id,group.name", "user", 100, &Query{}, &QueryOptions{Join: &JoinCondition{
 		TableName:        "group",
 		TableColName:     "group_id",
-		JoinTableColName: "group.id",
+		JoinTableColName: "id",
 		TableAlisa:       "group",
-	})
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, fragment := range []string{
 		"select `t`.`id`,`t1`.`name`",
 		"from `user`",
@@ -76,15 +85,15 @@ func TestBuildUpdateQuotesIdentifiersAndSkipsEmptyConditions(t *testing.T) {
 	}
 }
 
-func TestBuildConditionSkipsEmptyInValues(t *testing.T) {
+func TestBuildConditionRejectsEmptyInValues(t *testing.T) {
 	query := &Query{Conditions: []*Condition{
 		{ColName: "id", Operator: "IN", Value: &Value{ValueType: ValueType_IntArray}},
 		{ColName: "group", Operator: "=", Value: &Value{ValueType: ValueType_String, StringValue: "operators"}},
 	}}
 
-	pageSQL, _ := BuildQuery("id", "user", 100, query, nil)
-	if !strings.Contains(pageSQL.Sql, "where `group` = ?") || strings.Contains(pageSQL.Sql, "`id` in") {
-		t.Fatalf("BuildQuery() SQL = %q", pageSQL.Sql)
+	pageSQL, totalSQL, err := BuildQuery("id", "user", 100, query, nil)
+	if err == nil || pageSQL != nil || totalSQL != nil {
+		t.Fatalf("空 IN 条件不能被忽略，得到 %v, %v, %v", pageSQL, totalSQL, err)
 	}
 }
 

@@ -2,10 +2,10 @@ package sqlbuilder
 
 import (
 	"fmt"
-	"github.com/coffeehc/commons/utils"
 	"time"
 
 	"github.com/coffeehc/base/errors"
+	"github.com/coffeehc/commons/utils"
 )
 
 func (impl *StatisticsTimeRange) BuildTimeStamp(timestampColName string) (string, error) {
@@ -13,13 +13,16 @@ func (impl *StatisticsTimeRange) BuildTimeStamp(timestampColName string) (string
 	case RangeType_Minute:
 		return fmt.Sprintf("STR_TO_DATE(DATE_FORMAT(%s,'%%Y-%%m-%%d %%H:%%i:00'),'%%Y-%%m-%%d %%H:%%i:%%s')", timestampColName), nil
 	case RangeType_MinuteN:
+		if impl.Interval <= 0 {
+			return "", errors.MessageError("时间间隔必须大于零")
+		}
 		return fmt.Sprintf("STR_TO_DATE(DATE_FORMAT(concat(date(%s), ' ', HOUR (%s), ':', floor(MINUTE(%s)/%d)*%d), '%%Y-%%m-%%d %%H:%%i:00'),'%%Y-%%m-%%d %%H:%%i:%%s')", timestampColName, timestampColName, timestampColName, impl.Interval, impl.Interval), nil
 	case RangeType_Hour:
 		return fmt.Sprintf("STR_TO_DATE(DATE_FORMAT(%s,'%%Y-%%m-%%d %%H:00:00'),'%%Y-%%m-%%d %%H:%%i:%%s')", timestampColName), nil
 	case RangeType_Day:
 		return fmt.Sprintf("STR_TO_DATE(DATE_FORMAT(%s,'%%Y-%%m-%%d 00:00:00'),'%%Y-%%m-%%d %%H:%%i:%%s')", timestampColName), nil
 	case RangeType_Week:
-		return fmt.Sprintf("DATE_ADD('%s',INTERVAL - WEEKDAY('%s') DAY)", timestampColName, timestampColName), nil
+		return fmt.Sprintf("DATE_SUB(DATE(%s), INTERVAL WEEKDAY(%s) DAY)", timestampColName, timestampColName), nil
 	case RangeType_Month:
 		return fmt.Sprintf("STR_TO_DATE(DATE_FORMAT(%s,'%%Y-%%m-01 00:00:00'),'%%Y-%%m-%%d %%H:%%i:%%s')", timestampColName), nil
 	case RangeType_Year:
@@ -30,11 +33,17 @@ func (impl *StatisticsTimeRange) BuildTimeStamp(timestampColName string) (string
 }
 
 func (impl *StatisticsTimeRange) GetTimestamps() []int64 {
+	if impl == nil {
+		return nil
+	}
 	times := []int64{
 		impl.Start,
 	}
+	if impl.Type == RangeType_MinuteN && impl.Interval <= 0 {
+		return times
+	}
 	for i := impl.Start; i < impl.End; {
-		t := time.Unix(0, i)
+		t := time.Unix(0, i).In(utils.TimeLocatioin)
 		switch impl.Type {
 		case RangeType_ALL:
 			return times
@@ -47,17 +56,20 @@ func (impl *StatisticsTimeRange) GetTimestamps() []int64 {
 		case RangeType_Day:
 			t = time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, utils.TimeLocatioin)
 		case RangeType_Week:
-			t = t.AddDate(0, 0, -1*int(t.Weekday()))
+			t = t.AddDate(0, 0, -((int(t.Weekday()) + 6) % 7))
 			t = time.Date(t.Year(), t.Month(), t.Day()+7, 0, 0, 0, 0, utils.TimeLocatioin)
 		case RangeType_Month:
 			t = time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, utils.TimeLocatioin)
 		case RangeType_Year:
-			t = time.Date(t.Year()+1, t.Month(), 1, 0, 0, 0, 0, utils.TimeLocatioin)
+			t = time.Date(t.Year()+1, time.January, 1, 0, 0, 0, 0, utils.TimeLocatioin)
 		default:
 			return times
 		}
-		// log.Debug("时间点",zap.Time("point",t))
-		i = t.UnixNano()
+		next := t.UnixNano()
+		if next <= i {
+			return times
+		}
+		i = next
 		times = append(times, i)
 	}
 	return times

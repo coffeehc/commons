@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package commons.sqlbuilder;
 
-option go_package = "github.com/coffeehc/commons/dbsource/sqlbuilder";
+option go_package = "github.com/coffeehc/commons/sqlbuilder";
 
 message PageQuery {
     int64 page_size = 1;
@@ -56,14 +56,14 @@ message OrderCondition {
     string order = 2;
 }
 
+// Query 仅携带列表查询条件。表、投影、关联、计数主键与分页上限由存储层指定。
 message Query {
     repeated Condition conditions = 1;
     repeated OrderCondition order_conditions = 2;
     PageQuery page = 3;
     bool return_total = 4;
-    bool force_page = 5;
-    JoinCondition join = 6;
-    string pk  = 7;
+    reserved 5, 6, 7;
+    reserved "force_page", "join", "pk";
 }
 
 message Update {

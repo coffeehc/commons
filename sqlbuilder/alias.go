@@ -1,39 +1,38 @@
 package sqlbuilder
 
-import (
-	"strings"
-)
+import "strings"
 
 type aliasDefinition struct {
-	tableAlisa string
-	alisa      string
-	joinAlisa  string
 	openJoin   bool
+	joinPrefix string
 }
 
-func (impl aliasDefinition) handle(colName string) string {
+func (alias aliasDefinition) handle(colName string) string {
 	colName = strings.TrimSpace(colName)
-	if impl.openJoin {
-		if strings.Index(colName, ".") > 0 {
-			if impl.tableAlisa != "" {
-				tablePrefix := strings.TrimSuffix(impl.tableAlisa, ".") + "."
-				if strings.HasPrefix(colName, tablePrefix) {
-					colName = impl.joinAlisa + strings.TrimPrefix(colName, tablePrefix)
-				}
-			}
-		} else {
-			colName = impl.alisa + colName
+	if alias.openJoin {
+		if !strings.Contains(colName, ".") {
+			colName = "t." + colName
+		} else if alias.joinPrefix != "" && strings.HasPrefix(colName, alias.joinPrefix) {
+			colName = "t1." + strings.TrimPrefix(colName, alias.joinPrefix)
 		}
 	}
 	return quoteIdentifier(colName)
 }
 
-func (impl aliasDefinition) handleProjection(projection string) string {
+// 关联侧没有显式限定名时，仍应引用关联表而非主表。
+func (alias aliasDefinition) joinColumn(colName string) string {
+	if !strings.Contains(colName, ".") {
+		return quoteIdentifier("t1." + colName)
+	}
+	return alias.handle(colName)
+}
+
+func (alias aliasDefinition) handleProjection(projection string) string {
 	projection = strings.TrimSpace(projection)
 	if !isIdentifierReference(projection) {
 		return projection
 	}
-	return impl.handle(projection)
+	return alias.handle(projection)
 }
 
 func quoteIdentifier(identifier string) string {

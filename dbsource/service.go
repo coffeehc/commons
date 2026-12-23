@@ -8,7 +8,7 @@ import (
 	"github.com/coffeehc/base/log"
 	"github.com/coffeehc/boot/plugin"
 	"github.com/coffeehc/commons/dbsource/dialect"
-	"github.com/coffeehc/commons/dbsource/sqlbuilder"
+	"github.com/coffeehc/commons/sqlbuilder"
 	_ "github.com/go-sql-driver/mysql"
 	"github.com/spf13/viper"
 	"go.uber.org/zap"
@@ -77,8 +77,8 @@ type Connection interface {
 type Service interface {
 	// RegisterHandleMonitor adds one uniquely named SQL execution monitor.
 	RegisterHandleMonitor(monitor HandleMonitor)
-	// Query builds and executes a paginated query and returns the total count when requested.
-	Query(ctx context.Context, dest any, colNames, tableName string, maxPageSize int64, query *sqlbuilder.Query, joinCondition *sqlbuilder.JoinCondition) (int64, error)
+	// Query 使用存储层指定的列、表和分页上限执行查询。options 可指定关联和计数主键，传 nil 时按主表 id 计数。
+	Query(ctx context.Context, dest any, colNames, tableName string, maxPageSize int64, query *sqlbuilder.Query, options *sqlbuilder.QueryOptions) (int64, error)
 	// Update builds and executes one constrained update.
 	Update(ctx context.Context, tableName string, limitFields map[string]bool, update *sqlbuilder.Update) (*sqlbuilder.UpdateResult, error)
 	// InsertContext executes an insert and returns generated ID and affected rows.

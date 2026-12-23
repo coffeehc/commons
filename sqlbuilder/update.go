@@ -5,11 +5,9 @@ import (
 	"time"
 
 	"github.com/coffeehc/base/errors"
-	"github.com/coffeehc/base/log"
-	"go.uber.org/zap"
 )
 
-// BuildUpdate creates one canonical update constrained by an identifier allowlist.
+// BuildUpdate 使用标识符白名单构造标准更新语句。没有可写字段时返回 nil、nil。
 func BuildUpdate(tableName string, id int64, limitFields map[string]bool, fields []*Field, conditions []*Condition) (*SqlContext, error) {
 	if id == 0 {
 		return nil, errors.MessageError("没有指定Id")
@@ -23,10 +21,9 @@ func BuildUpdate(tableName string, id int64, limitFields map[string]bool, fields
 		colName := field.GetColName()
 		limitField, ok := limitFields[colName]
 		if !ok || !limitField {
-			log.Debug("limitField", zap.String("colName", colName))
 			continue
 		}
-		value := getUpdateFieldValue(field.FieldValue)
+		value := getUpdateFieldValue(field.GetFieldValue())
 		if value == nil {
 			continue
 		}
@@ -37,11 +34,17 @@ func BuildUpdate(tableName string, id int64, limitFields map[string]bool, fields
 		sqlBuilder.WriteString("=?")
 		params = append(params, value)
 	}
+	if len(params) == 0 {
+		return nil, nil
+	}
 	sqlBuilder.WriteString(" where `id`=?")
 	params = append(params, id)
 	if len(conditions) > 0 {
 		conditionBuilder := new(strings.Builder)
-		conditionParams := buildCondition(conditionBuilder, aliasDefinition{}, conditions)
+		conditionParams, err := buildCondition(conditionBuilder, aliasDefinition{}, conditions)
+		if err != nil {
+			return nil, err
+		}
 		if len(conditionParams) > 0 {
 			sqlBuilder.WriteString(" and ")
 			sqlBuilder.WriteString(conditionBuilder.String())
@@ -81,8 +84,6 @@ func getUpdateFieldValue(value *Value) interface{} {
 			return nil
 		}
 		return value.IntValue
-	default:
-		log.Error("未知的数据类型")
 	}
 	return nil
 }

@@ -34,9 +34,23 @@ pgx 更新包含 [GO-2026-5004](https://pkg.go.dev/vuln/GO-2026-5004) 的 dollar
 - `dbsource.Open` 可创建并关闭独立实例，支持迁移时同时连接源库和目标库
 - 业务 SQL 统一使用 `?` 占位符，PostgreSQL 标识符和占位符由方言改写；原生 JSON `?` 操作符写作 `??`
 - PostgreSQL TLS 通过 `Config.SSLMode`、`SSLRootCert`、`SSLCert` 和 `SSLKey` 配置；空模式固定为 `prefer`，不读取 `PGSSLMODE`
-- 内置 SQL 构建器（sqlbuilder）
+- 通过独立的 [sqlbuilder](sqlbuilder/) 构建带参数的 SQL
 - 支持事务、监控、分页查询
 - 支持 sharding 分库分表
+
+#### 公共列表查询
+
+统一导入 `github.com/coffeehc/commons/sqlbuilder`。原有两个数据库服务下的同名包均已删除。`webfacade.ParseQuery`、`dbsource.Query` 和 BaseService 的 `dbservice.Query` 共用同一类型。业务层可以在请求内追加授权条件，存储层控制表、投影、分页上限和执行选项。
+
+```go
+options := &sqlbuilder.QueryOptions{PrimaryKey: "uid"}
+page, count, err := sqlbuilder.BuildQuery("uid,name", "users", 100, query, options)
+```
+
+- `BuildQuery` 新增错误返回值，执行前先处理错误。最后一个参数传 `nil` 表示单表查询，计数列默认为 `id`。原先的关联参数放入 `QueryOptions.Join`。计数针对关联后的行，不自动去重。
+- `Page` 为空时不分页。要求分页的入口必须拒绝缺页或补默认页。提供分页时上限须为正，页大小默认 30 并按上限截取，负页码按 0 计算，偏移溢出返回错误。构建不修改请求。`ReturnTotal` 为假时 `count` 为 nil。
+- 仅使用存储层可信的表名和投影表达式。筛选和排序使用未加引号的列名，可带表前缀。非法运算符、无效排序或空的 `IN`、`NOT IN` 会返回错误。强制条件应先校验，不能依赖可选时间或状态的零值过滤。`BuildUpdate` 没有可写字段时返回 `nil, nil`，调用方跳过执行。
+- 内部 RPC 引用 [sqlbuilder/builder.proto](sqlbuilder/builder.proto) 的 `commons.sqlbuilder.Query`。保留原 1 至 4 号字段，停用并保留 5 至 7 号及原名。旧 BaseService 的消息全名、依赖它的生成代码和 `Any` 类型地址需要随调用方一起迁移。服务端仍需核对身份、字段权限、可用运算符、值类型和范围。
 
 #### PostgreSQL 配置来源
 

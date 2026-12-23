@@ -13,8 +13,8 @@ import (
 	"github.com/coffeehc/base/log"
 	"github.com/coffeehc/commons/dbsource/dialect"
 	"github.com/coffeehc/commons/dbsource/pgdialect"
-	"github.com/coffeehc/commons/dbsource/sqlbuilder"
 	"github.com/coffeehc/commons/dbsource/sqlxdialect"
+	"github.com/coffeehc/commons/sqlbuilder"
 	"github.com/jmoiron/sqlx/reflectx"
 	"go.uber.org/zap"
 )
@@ -284,7 +284,7 @@ func (impl *serviceImpl) Update(ctx context.Context, tableName string, limitFiel
 	if err != nil {
 		return nil, err
 	}
-	if len(sqlContext.Params) == 1 {
+	if sqlContext == nil {
 		return nil, nil
 	}
 	count, err := impl.ExecContext(ctx, sqlContext.Sql, sqlContext.Params...)
@@ -294,19 +294,26 @@ func (impl *serviceImpl) Update(ctx context.Context, tableName string, limitFiel
 	return &sqlbuilder.UpdateResult{Count: count}, nil
 }
 
-func (impl *serviceImpl) Query(ctx context.Context, dest any, colNames, tableName string, maxPageSize int64, query *sqlbuilder.Query, joinCondition *sqlbuilder.JoinCondition) (int64, error) {
-	pageSQL, totalSQL := sqlbuilder.BuildQuery(colNames, tableName, maxPageSize, query, joinCondition)
+func (impl *serviceImpl) Query(ctx context.Context, dest any, colNames, tableName string, maxPageSize int64, query *sqlbuilder.Query, options *sqlbuilder.QueryOptions) (int64, error) {
+	pageSQL, totalSQL, err := sqlbuilder.BuildQuery(colNames, tableName, maxPageSize, query, options)
+	if err != nil {
+		return 0, err
+	}
 	if err := impl.QueryContext(ctx, dest, pageSQL.Sql, pageSQL.Params...); err != nil {
 		return 0, err
 	}
 	if totalSQL == nil {
 		return 0, nil
 	}
-	tableCount := &sqlbuilder.TableCount{}
-	if _, err := impl.QueryRowContext(ctx, tableCount, totalSQL.Sql, totalSQL.Params...); err != nil {
+	var total int64
+	found, err := impl.QueryRowContext(ctx, &total, totalSQL.Sql, totalSQL.Params...)
+	if err != nil {
 		return 0, err
 	}
-	return tableCount.Count, nil
+	if !found {
+		return 0, sql.ErrNoRows
+	}
+	return total, nil
 }
 
 func (impl *serviceImpl) DatabaseType() DbType {
