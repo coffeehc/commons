@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/coffeehc/commons/filelock"
+
 	"github.com/coffeehc/base/log"
 	"go.uber.org/zap"
 )
@@ -56,7 +58,7 @@ func (queue *diskQueue) initializeStorage() error {
 		return fmt.Errorf("解析队列目录真实路径失败: %w", err)
 	}
 	queue.queueDir = resolvedQueueDir
-	queue.ownership, err = acquireQueueOwnership(queue.name, queue.queueDir)
+	queue.ownership, err = filelock.Acquire(filepath.Join(queue.queueDir, queue.name+".diskqueue.lock"))
 	if err != nil {
 		return err
 	}

@@ -25,6 +25,7 @@ enum ValueType {
     PgIntArray = 12;
     PgStringArray = 13;
     PgFloatArray = 14;
+    Null = 15;
 }
 
 message Value {

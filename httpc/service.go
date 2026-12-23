@@ -3,7 +3,6 @@ package httpc
 import (
 	"context"
 	"crypto/tls"
-	"github.com/coffeehc/base/log"
 	"net"
 	"net/http"
 	"time"
@@ -58,7 +57,9 @@ func NewClient(logger *zap.Logger) *resty.Client {
 }
 
 func ClientInitSetting(httpClient *resty.Client, logger *zap.Logger) {
-	if logger == nil { logger = zap.NewNop() }
+	if logger == nil {
+		logger = zap.NewNop()
+	}
 	httpClient.RemoveProxy()
 	httpClient.SetLogger(logger.Sugar())
 	// Retrying a mutating request requires a host deduplication contract.
@@ -107,7 +108,7 @@ func BuildDNSCacheTransport() http.RoundTripper {
 	return roundTripper
 }
 
-var defaultResolver = NewResolver(time.Minute*5, time.Minute*4)
+var defaultResolver = NewResolver(5*time.Minute, 0)
 
 func GetDialer() *net.Dialer {
 	dialer := &net.Dialer{
@@ -119,30 +120,28 @@ func GetDialer() *net.Dialer {
 	return dialer
 }
 
+// DnsCacheDialContext 优先使用缓存的 IP。非主机地址或缓存尝试失败时交回原拨号器。
 func DnsCacheDialContext(dialer *net.Dialer) func(context.Context, string, string) (net.Conn, error) {
 	return func(ctx context.Context, network string, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
-		if err != nil {
-			return nil, err
+		if err != nil || host == "" || network == "unix" || network == "unixgram" || network == "unixpacket" {
+			return dialer.DialContext(ctx, network, address)
 		}
-		ips, _ := defaultResolver.Get(ctx, host) // 这里自己实现了一个带缓存的Resolver，但是这个Resolver没有识别unix socket的功能，如果host里有port也不能识别，所以host不能带port
-		//if len(ips) > 0 {
-		//	cryptos.GetRandInt(len(ips), 1)
-		//}
-		//log.Debug("获取缓存ip", zap.String("network", network), zap.String("host", host), zap.Strings("ips", ips))
+		ips, _ := defaultResolver.Get(ctx, host)
 		for _, ip := range ips {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			if ip == "" {
 				continue
 			}
-			//log.Debug("命中DNS缓存", zap.String("network", network), zap.String("address", ip), zap.String("host", host))
-			conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip, port))
-			if err == nil {
+			if conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip, port)); err == nil {
 				return conn, nil
-			} else {
-				log.Error("错误", zap.Error(err), zap.String("address", address), zap.String("host", host), zap.String("port", port))
 			}
 		}
-		//log.Debug("没有命中DNS缓存", zap.String("network", network), zap.String("address", address), zap.String("host", host))
-		return dialer.DialContext(ctx, network, address) //如果前面解析失败了就老老实实用原address去调用吧，可能address是个unix socket呢。这里是个兜底，前面都失败了那么我们还可以用原来的方式去做
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return dialer.DialContext(ctx, network, address)
 	}
 }

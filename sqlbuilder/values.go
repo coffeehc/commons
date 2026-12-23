@@ -38,6 +38,9 @@ func NewValueWithTimeArray(array []time.Time) *Value {
 	}
 	times := make([]int64, 0, len(array))
 	for _, t := range array {
+		if !time.Unix(0, t.UnixNano()).Equal(t) {
+			return nil
+		}
 		times = append(times, t.UnixNano())
 	}
 	return &Value{
@@ -77,7 +80,7 @@ func NewValueWithDouble(v float64, skipEmpty bool) *Value {
 }
 
 func NewValueWithTime(v time.Time, skipEmpty bool) *Value {
-	if skipEmpty && v.UnixNano() == 0 {
+	if skipEmpty && v.IsZero() || !time.Unix(0, v.UnixNano()).Equal(v) {
 		return nil
 	}
 	return &Value{
@@ -112,3 +115,6 @@ func NewValueWithStatuses(v []int64) *Value {
 		IntValues: v,
 	}
 }
+
+// NewValueWithNull 表示把可空字段写为 SQL NULL。
+func NewValueWithNull() *Value { return &Value{ValueType: ValueType_Null} }

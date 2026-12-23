@@ -6,6 +6,9 @@ import (
 	"strings"
 )
 
+// DefaultPageSize 是传入分页对象但未指定有效页大小时的默认行数。
+const DefaultPageSize = 30
+
 // BuildQuery 使用存储层提供的表、投影和选项，构造明细及可选的计数语句。
 // 调用方负责字段授权和强制条件，构建时不改写请求及其分页对象。
 func BuildQuery(colNames, tableName string, maxPageSize int64, query *Query, options *QueryOptions) (*SqlContext, *SqlContext, error) {
@@ -41,7 +44,7 @@ func BuildQuery(colNames, tableName string, maxPageSize int64, query *Query, opt
 	if where.Len() > 0 {
 		from += " where " + where.String()
 	}
-	columns := strings.Split(colNames, ",")
+	columns := splitProjections(colNames)
 	for i, column := range columns {
 		columns[i] = alias.handleProjection(column)
 	}
@@ -64,24 +67,10 @@ func BuildQuery(colNames, tableName string, maxPageSize int64, query *Query, opt
 		detail.WriteString(direction)
 	}
 
-	pageParams := params
-	if page := query.Page; page != nil {
-		if maxPageSize <= 0 {
-			return nil, nil, fmt.Errorf("sqlbuilder: 分页上限必须为正数")
-		}
-		size := page.PageSize
-		if size <= 0 {
-			size = 30
-		}
-		size = min(size, maxPageSize)
-		index := max(page.PageIndex, 0)
-		if index > math.MaxInt64/size {
-			return nil, nil, fmt.Errorf("sqlbuilder: 分页偏移量超出范围")
-		}
-		detail.WriteString(" limit ? OFFSET ?")
-		pageParams = append(params, size, index*size)
+	pageSQL, err := AppendLimit(detail.String(), params, maxPageSize, query.Page)
+	if err != nil {
+		return nil, nil, err
 	}
-	pageSQL := &SqlContext{Sql: detail.String(), Params: pageParams}
 	if !query.ReturnTotal {
 		return pageSQL, nil, nil
 	}
@@ -96,15 +85,32 @@ func BuildQuery(colNames, tableName string, maxPageSize int64, query *Query, opt
 	return pageSQL, totalSQL, nil
 }
 
-// AppendLimit 在已有查询后追加标准 LIMIT/OFFSET 占位符，页大小为零时不分页。
-func AppendLimit(sql string, param []interface{}, maxPageSize int64, query *PageQuery) *SqlContext {
-	size := query.GetPageSize()
-	if size < 0 || size > maxPageSize {
-		size = maxPageSize
+// PageOffset 校验非负页码、正页大小及调用方允许的最大偏移。
+func PageOffset(index, size, maximum int64) (int64, error) {
+	if index < 0 || size <= 0 || maximum < 0 || index > maximum/size {
+		return 0, fmt.Errorf("sqlbuilder: 分页偏移量超出范围")
 	}
-	if size > 0 {
-		param = append(param, size, query.GetPageIndex()*size)
+	return index * size, nil
+}
+
+// AppendLimit 以零为起始页。只有未传 Page 时不分页。
+func AppendLimit(sql string, param []any, maxPageSize int64, page *PageQuery) (*SqlContext, error) {
+	args := append([]any(nil), param...)
+	if page != nil {
+		if maxPageSize <= 0 {
+			return nil, fmt.Errorf("sqlbuilder: 分页上限必须为正数")
+		}
+		size := page.PageSize
+		if size <= 0 {
+			size = DefaultPageSize
+		}
+		size = min(size, maxPageSize)
+		offset, err := PageOffset(max(page.PageIndex, 0), size, math.MaxInt64)
+		if err != nil {
+			return nil, err
+		}
 		sql += " limit ? OFFSET ?"
+		args = append(args, size, offset)
 	}
-	return &SqlContext{Sql: sql, Params: param}
+	return &SqlContext{Sql: sql, Params: args}, nil
 }

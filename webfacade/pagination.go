@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"strconv"
 
+	"github.com/coffeehc/commons/sqlbuilder"
+
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -68,7 +70,8 @@ func ParsePaginationQuery(c fiber.Ctx, mode PaginationMode, maxPageSize int64) (
 			return PaginationQuery{}, ErrInvalidPagination
 		}
 		index, err := canonicalNonnegative(params.Get("page_index"))
-		if err != nil || index > MaxSafeInteger/size {
+		_, offsetErr := sqlbuilder.PageOffset(index, size, MaxSafeInteger)
+		if err != nil || offsetErr != nil {
 			return PaginationQuery{}, ErrInvalidPagination
 		}
 		out.PageIndex = index

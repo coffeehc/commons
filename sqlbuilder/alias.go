@@ -29,6 +29,9 @@ func (alias aliasDefinition) joinColumn(colName string) string {
 
 func (alias aliasDefinition) handleProjection(projection string) string {
 	projection = strings.TrimSpace(projection)
+	if parts := strings.Fields(projection); len(parts) == 3 && strings.EqualFold(parts[1], "as") && isIdentifierReference(parts[0]) && (isIdentifierPart(parts[2]) || isQuotedIdentifierPart(parts[2])) {
+		return alias.handle(parts[0]) + " AS " + quoteIdentifier(parts[2])
+	}
 	if !isIdentifierReference(projection) {
 		return projection
 	}
@@ -80,4 +83,38 @@ func isIdentifierPart(part string) bool {
 		return false
 	}
 	return true
+}
+
+// splitProjections 只在投影列表顶层切分，保留函数参数和字符串内的逗号。
+func splitProjections(s string) []string {
+	var parts []string
+	start, depth := 0, 0
+	var quoted byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quoted != 0 {
+			if c == quoted {
+				if i+1 < len(s) && s[i+1] == c {
+					i++
+				} else {
+					quoted = 0
+				}
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"', '`':
+			quoted = c
+		case '(', '[':
+			depth++
+		case ')', ']':
+			depth--
+		case ',':
+			if depth == 0 {
+				parts = append(parts, s[start:i])
+				start = i + 1
+			}
+		}
+	}
+	return append(parts, s[start:])
 }

@@ -1,6 +1,6 @@
 //go:build darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris
 
-package localqueue
+package filelock
 
 import (
 	"errors"
@@ -9,8 +9,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// tryLockQueueFile 尝试在 Unix 系统取得非阻塞独占文件锁。
-func tryLockQueueFile(file *os.File) (bool, error) {
+// tryLockFile 尝试在 Unix 系统取得非阻塞独占文件锁。
+func tryLockFile(file *os.File) (bool, error) {
 	err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB)
 	if err == nil {
 		return true, nil
@@ -21,7 +21,7 @@ func tryLockQueueFile(file *os.File) (bool, error) {
 	return false, err
 }
 
-// unlockQueueFile 释放 Unix 独占文件锁。
-func unlockQueueFile(file *os.File) error {
+// unlockFile 释放 Unix 独占文件锁。
+func unlockFile(file *os.File) error {
 	return unix.Flock(int(file.Fd()), unix.LOCK_UN)
 }

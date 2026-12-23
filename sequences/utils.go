@@ -2,26 +2,27 @@ package sequences
 
 import (
 	"fmt"
-	"github.com/coffeehc/commons/utils"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/coffeehc/commons/utils"
 )
 
 // ParseSequenceToTime 解析 ID 的创建时间。
 func ParseSequenceToTime(sequenceID int64) time.Time {
-	unixTime := Epoch + (sequenceID >> TimestampLeftShift)
+	unixTime := TimestampMillis(sequenceID)
 	return time.Unix(0, unixTime*millisecond)
 }
 
 func BuildMinSequence(unixNano int64) int64 {
 	t1 := unixNano / millisecond
-	return (t1 - Epoch) << TimestampLeftShift
+	return MinID(t1)
 }
 
 func BuildMixSequence(unixNano int64) int64 {
 	t1 := unixNano / millisecond
-	return (t1-Epoch)<<TimestampLeftShift | nonceMask
+	return MinID(t1) | nonceMask
 }
 
 func SequenceIdToNo(sequence int64) string {
@@ -45,11 +46,11 @@ func SequenceNoToId(sequence string) int64 {
 	if err != nil {
 		return 0
 	}
-	t1 := t.UnixNano()/millisecond - Epoch
+	t1 := t.UnixMilli()
 	nonce, err := strconv.ParseUint(strings.ToLower(sequence[17:]), 36, TimestampLeftShift)
 	if err != nil {
 		return 0
 	}
 	nonce = ^nonce & nonceMask
-	return t1<<TimestampLeftShift | int64(nonce)
+	return MinID(t1) | int64(nonce)
 }

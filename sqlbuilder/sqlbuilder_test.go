@@ -66,7 +66,7 @@ func TestBuildQueryQuotesJoinIdentifiers(t *testing.T) {
 	}
 }
 
-func TestBuildUpdateQuotesIdentifiersAndSkipsEmptyConditions(t *testing.T) {
+func TestBuildUpdatePreservesEpochCondition(t *testing.T) {
 	updateSQL, err := BuildUpdate(
 		"user",
 		42,
@@ -77,10 +77,10 @@ func TestBuildUpdateQuotesIdentifiersAndSkipsEmptyConditions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildUpdate() error = %v", err)
 	}
-	if updateSQL.Sql != "update `user` set `group`=? where `id`=?" {
+	if updateSQL.Sql != "update `user` set `group`=? where `id`=? and `created_at` > ?" {
 		t.Fatalf("BuildUpdate() SQL = %q", updateSQL.Sql)
 	}
-	if len(updateSQL.Params) != 2 {
+	if len(updateSQL.Params) != 3 {
 		t.Fatalf("BuildUpdate() params = %#v", updateSQL.Params)
 	}
 }
@@ -98,7 +98,10 @@ func TestBuildConditionRejectsEmptyInValues(t *testing.T) {
 }
 
 func TestAppendLimitUsesCanonicalSyntax(t *testing.T) {
-	context := AppendLimit("select `id` from `user`", nil, 100, &PageQuery{PageSize: 10, PageIndex: 2})
+	context, err := AppendLimit("select `id` from `user`", nil, 100, &PageQuery{PageSize: 10, PageIndex: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if context.Sql != "select `id` from `user` limit ? OFFSET ?" {
 		t.Fatalf("AppendLimit() SQL = %q", context.Sql)
 	}

@@ -4,16 +4,19 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/coffeehc/commons/filelock"
 
 	"github.com/coffeehc/base/log"
 	"go.uber.org/zap"
 )
 
 var errQueueClosed = errors.New("exiting")
-var errQueueInUse = errors.New("队列已被其他实例占用")
+var errQueueInUse = filelock.ErrInUse
 
 // ErrClosed and ErrInUse allow callers to identify lifecycle/ownership errors.
 var ErrClosed = errQueueClosed
@@ -60,7 +63,7 @@ type diskQueue struct {
 	// config 是队列运行参数。
 	config queueConfig
 	// ownership 保证相同目录和名称同一时间只有一个活跃 IO owner。
-	ownership *queueOwnership
+	ownership *filelock.Lock
 
 	// lifecycleMutex 阻止关闭过程与新的写入、清空操作并发进入。
 	lifecycleMutex sync.RWMutex
@@ -252,7 +255,7 @@ func (queue *diskQueue) run() {
 //
 // Close 已经释放原 ownership；重新加锁可防止旧实例删除后来打开的新实例。
 func (queue *diskQueue) deleteClosedQueue() error {
-	ownership, err := acquireQueueOwnership(queue.name, queue.queueDir)
+	ownership, err := filelock.Acquire(filepath.Join(queue.queueDir, queue.name+".diskqueue.lock"))
 	if err != nil {
 		return err
 	}
@@ -265,7 +268,7 @@ func (queue *diskQueue) releaseOwnership() error {
 	if queue.ownership == nil {
 		return nil
 	}
-	err := queue.ownership.release()
+	err := queue.ownership.Close()
 	queue.ownership = nil
 	return err
 }

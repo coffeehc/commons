@@ -1,6 +1,6 @@
 //go:build windows
 
-package localqueue
+package filelock
 
 import (
 	"errors"
@@ -9,8 +9,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// tryLockQueueFile 尝试在 Windows 系统取得非阻塞独占文件锁。
-func tryLockQueueFile(file *os.File) (bool, error) {
+// tryLockFile 尝试在 Windows 系统取得非阻塞独占文件锁。
+func tryLockFile(file *os.File) (bool, error) {
 	overlapped := &windows.Overlapped{}
 	err := windows.LockFileEx(
 		windows.Handle(file.Fd()),
@@ -29,7 +29,7 @@ func tryLockQueueFile(file *os.File) (bool, error) {
 	return false, err
 }
 
-// unlockQueueFile 释放 Windows 独占文件锁。
-func unlockQueueFile(file *os.File) error {
+// unlockFile 释放 Windows 独占文件锁。
+func unlockFile(file *os.File) error {
 	return windows.UnlockFileEx(windows.Handle(file.Fd()), 0, 1, 0, &windows.Overlapped{})
 }

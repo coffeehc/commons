@@ -1,30 +1,41 @@
-// Package bufpool 按长度复用字节切片。零值可用，首次使用后不得复制。
+// Package bufpool 按容量分级复用字节切片，零值可用，首次使用后不得复制。
 package bufpool
 
-import "sync"
+import (
+	"math/bits"
+	"sync"
+)
 
-// Pool 隔离不同使用方的缓存。归还后调用方不能继续访问原切片。
-type Pool struct{ sizes sync.Map }
+const (
+	minShift = 8
+	maxShift = 20
+)
 
-func (p *Pool) bucket(n int) *sync.Pool {
-	if v, ok := p.sizes.Load(n); ok {
-		return v.(*sync.Pool)
-	}
-	v, _ := p.sizes.LoadOrStore(n, &sync.Pool{New: func() any { return make([]byte, n) }})
-	return v.(*sync.Pool)
+// Pool 复用 256 字节至 1 MiB 的二次幂容量。归还后禁止继续访问。
+type Pool struct {
+	buckets [maxShift - minShift + 1]sync.Pool
 }
 
-// GetByte 取得指定长度的缓冲区，内容可能来自上次使用。
+// GetByte 返回指定长度，内容可能来自上次使用。非正长度返回空切片。
 func (p *Pool) GetByte(n int) []byte {
 	if n <= 0 {
+		return []byte{}
+	}
+	if n > 1<<maxShift {
 		return make([]byte, n)
 	}
-	return p.bucket(n).Get().([]byte)
+	shift := max(minShift, bits.Len(uint(n-1)))
+	if v := p.buckets[shift-minShift].Get(); v != nil {
+		return v.([]byte)[:n]
+	}
+	return make([]byte, n, 1<<shift)
 }
 
-// Put 归还完整切片，避免短切片长期占用大块内存。
+// Put 只归还来自对应容量级别的切片。
 func (p *Pool) Put(b []byte) {
-	if len(b) > 0 && len(b) == cap(b) {
-		p.bucket(len(b)).Put(b)
+	n := cap(b)
+	if n < 1<<minShift || n > 1<<maxShift || n&(n-1) != 0 {
+		return
 	}
+	p.buckets[bits.TrailingZeros(uint(n))-minShift].Put(b[:n])
 }

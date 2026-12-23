@@ -36,6 +36,12 @@ page.NextCursor = webfacade.EndCursor() // 输出 next_cursor: null
 - `Cursor.Token()` 在有续页令牌时返回 `(token, true)`，明确末页返回 `("", false)`；调用前先检查指针是否为 nil，以区分字段缺失。
 - 旧 `httpxcommons.ListData[T]` Go API 已删除。生产方必须改用本包的 `ListData[T]` 和可选 `*int64` 总数；没有执行 COUNT 时保持 nil。
 
+## 构造公共 Query
+
+`ParseQuery` 返回 [sqlbuilder.Query](../sqlbuilder/README.md)。分页字段可省略，页码按 `pageIndexOffset` 转为从零开始。识别的重复参数、非规范页码、坏布尔值、无效时间、空集合、数组中任一坏值、未知排序键和缺失或错误的排序方向都会报错。布尔值接受 `true/false/1/0`，布尔筛选的 `_all` 表示不筛选。
+
+`FieldDefined` 将外部参数映射到允许的列和运算符。自定义 `Convert` 只在键出现时调用，包括显式空串。返回 `nil, nil` 表示明确跳过。`sort=name&sort_name=asc` 按映射排序。若声明了 `start_id`，首屏和续页都以该列为首要排序，`<` 对应降序，`>` 对应升序。请使用唯一且稳定的列。
+
 ## 严格分页解析
 
 `ParsePaginationQuery(c, OffsetPagination, maximumSize)` 与 `ParsePaginationQuery(c, CursorPagination, maximumSize)` 是独立的严格入口，不改变旧 `ParsePageQuery`。
@@ -52,10 +58,9 @@ page.NextCursor = webfacade.EndCursor() // 输出 next_cursor: null
 `testdata/webfacade-list.v1.json` 是后端与 xui 逐字节共用的合同样本，覆盖成功码零、缺省/零/最大安全总数、游标缺失/续页/末页/共存、UTF-8 字节边界、历史 null 列表以及坏值。同步时复制原字节，不独立分叉语义。
 
 ```sh
-unset DBSOURCE_TEST_POSTGRES LOGSERVICE_TEST_POSTGRES
-go test ./webfacade ./dbsource/dbmonitor
-go test -race ./webfacade ./dbsource/dbmonitor
-go vet ./webfacade ./dbsource/dbmonitor
+go test ./webfacade ./sqlbuilder
+go test -race ./webfacade ./sqlbuilder
+go vet ./webfacade ./sqlbuilder
 ```
 
 本次不引入服务生命周期、DI 容器、新数据库抽象或游标编码方案。普通单测不构成真实 PostgreSQL COUNT 行为验证；业务存储需另行验证不计数路径。

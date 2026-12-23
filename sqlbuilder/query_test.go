@@ -121,7 +121,7 @@ func TestUpdateUsesBoundConditionsAndRequiresWritableFields(t *testing.T) {
 	fields := []*Field{{ColName: "name", FieldValue: NewValueWithString("abc", false)}}
 	conditions := []*Condition{{ColName: "tenant_id", Operator: "=", Value: NewValueWithInt(9, false)}}
 	update, err := BuildUpdate("user", 3, nil, fields, conditions)
-	if err != nil || update != nil {
+	if err != ErrNoWritableFields || update != nil {
 		t.Fatalf("无允许更新字段时不应执行 %v %v", update, err)
 	}
 	update, err = BuildUpdate("user", 3, map[string]bool{"name": true}, fields, conditions)

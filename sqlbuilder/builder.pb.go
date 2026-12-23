@@ -39,6 +39,7 @@ const (
 	ValueType_PgIntArray    ValueType = 12
 	ValueType_PgStringArray ValueType = 13
 	ValueType_PgFloatArray  ValueType = 14
+	ValueType_Null          ValueType = 15
 )
 
 // Enum value maps for ValueType.
@@ -59,6 +60,7 @@ var (
 		12: "PgIntArray",
 		13: "PgStringArray",
 		14: "PgFloatArray",
+		15: "Null",
 	}
 	ValueType_value = map[string]int32{
 		"ValueType_":    0,
@@ -76,6 +78,7 @@ var (
 		"PgIntArray":    12,
 		"PgStringArray": 13,
 		"PgFloatArray":  14,
+		"Null":          15,
 	}
 )
 
@@ -1063,7 +1066,7 @@ const file_sqlbuilder_builder_proto_rawDesc = "" +
 	"\vupdate_time\x18\b \x01(\x03R\n" +
 	"updateTime\"\x1b\n" +
 	"\tQueryById\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\x03R\x02id*\xde\x01\n" +
+	"\x02id\x18\x01 \x01(\x03R\x02id*\xe8\x01\n" +
 	"\tValueType\x12\x0e\n" +
 	"\n" +
 	"ValueType_\x10\x00\x12\a\n" +
@@ -1085,7 +1088,8 @@ const file_sqlbuilder_builder_proto_rawDesc = "" +
 	"\n" +
 	"PgIntArray\x10\f\x12\x11\n" +
 	"\rPgStringArray\x10\r\x12\x10\n" +
-	"\fPgFloatArray\x10\x0e*_\n" +
+	"\fPgFloatArray\x10\x0e\x12\b\n" +
+	"\x04Null\x10\x0f*_\n" +
 	"\tRangeType\x12\a\n" +
 	"\x03ALL\x10\x00\x12\n" +
 	"\n" +

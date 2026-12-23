@@ -2,6 +2,7 @@ package sqlbuilder
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"time"
@@ -26,6 +27,9 @@ func getConditionFieldValue(condition *Condition) interface{} {
 	case ValueType_Int:
 		return value.IntValue
 	case ValueType_Doubel:
+		if math.IsNaN(value.DoubleValue) || math.IsInf(value.DoubleValue, 0) {
+			return nil
+		}
 		return value.DoubleValue
 	case ValueType_String:
 		if strings.EqualFold(operator, "like") {
@@ -35,26 +39,33 @@ func getConditionFieldValue(condition *Condition) interface{} {
 	case ValueType_Bool:
 		return value.BoolValue
 	case ValueType_Time:
-		if value.IntValue == 0 {
-			return nil
-		}
 		return time.Unix(0, value.IntValue)
-	case ValueType_IntArray, ValueType_Statuses, ValueType_PgIntArray:
+	case ValueType_Statuses:
+		for _, s := range value.IntValues {
+			if s < 0 {
+				return nil
+			}
+		}
+		return value.IntValues
+	case ValueType_IntArray, ValueType_PgIntArray:
 		return value.IntValues
 	case ValueType_StringArray, ValueType_PgStringArray:
 		return value.StringValues
 	case ValueType_DoubleArray, ValueType_PgFloatArray:
+		for _, n := range value.DoubleValues {
+			if math.IsNaN(n) || math.IsInf(n, 0) {
+				return nil
+			}
+		}
 		return value.DoubleValues
 	case ValueType_TimeArray:
 		ts := make([]time.Time, 0, len(value.IntValues))
 		for _, v := range value.IntValues {
-			if v != 0 {
-				ts = append(ts, time.Unix(0, v))
-			}
+			ts = append(ts, time.Unix(0, v))
 		}
 		return ts
 	case ValueType_Status:
-		if value.IntValue <= 0 {
+		if value.IntValue < 0 {
 			return nil
 		}
 		return value.IntValue
@@ -99,11 +110,6 @@ func buildCondition(sqlBuilder *strings.Builder, alias aliasDefinition, conditio
 			}
 		}
 		if value == nil {
-			// 保留原有可选时间和状态的零值语义。
-			switch condition.Value.GetValueType() {
-			case ValueType_Time, ValueType_Status:
-				continue
-			}
 			return nil, fmt.Errorf("sqlbuilder: 第 %d 个筛选值缺失或类型无效", i+1)
 		}
 		if len(params) > 0 {

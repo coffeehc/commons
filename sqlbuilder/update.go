@@ -1,31 +1,41 @@
 package sqlbuilder
 
 import (
+	"errors"
+	"fmt"
 	"strings"
-	"time"
-
-	"github.com/coffeehc/base/errors"
 )
 
-// BuildUpdate 使用标识符白名单构造标准更新语句。没有可写字段时返回 nil、nil。
+// ErrNoWritableFields 表示没有允许写入的字段，未生成 SQL。
+var ErrNoWritableFields = errors.New("sqlbuilder: 没有可写字段")
+
+// BuildUpdate 按白名单更新，所有显式传入的条件都必须有效。
 func BuildUpdate(tableName string, id int64, limitFields map[string]bool, fields []*Field, conditions []*Condition) (*SqlContext, error) {
+	if !validColumn(tableName) {
+		return nil, fmt.Errorf("sqlbuilder: 无效表名")
+	}
 	if id == 0 {
-		return nil, errors.MessageError("没有指定Id")
+		return nil, errors.New("没有指定Id")
 	}
 	sqlBuilder := new(strings.Builder)
 	sqlBuilder.WriteString("update ")
 	sqlBuilder.WriteString(quoteIdentifier(tableName))
 	sqlBuilder.WriteString(" set ")
 	params := make([]interface{}, 0)
+	seen := map[string]bool{}
 	for _, field := range fields {
 		colName := field.GetColName()
 		limitField, ok := limitFields[colName]
 		if !ok || !limitField {
 			continue
 		}
-		value := getUpdateFieldValue(field.GetFieldValue())
-		if value == nil {
-			continue
+		if !isIdentifierPart(colName) || seen[colName] {
+			return nil, fmt.Errorf("sqlbuilder: 更新列无效或重复 %q", colName)
+		}
+		seen[colName] = true
+		value, err := updateValue(field.GetFieldValue())
+		if err != nil {
+			return nil, fmt.Errorf("sqlbuilder: %s: %w", colName, err)
 		}
 		if len(params) > 0 {
 			sqlBuilder.WriteString(",")
@@ -35,7 +45,7 @@ func BuildUpdate(tableName string, id int64, limitFields map[string]bool, fields
 		params = append(params, value)
 	}
 	if len(params) == 0 {
-		return nil, nil
+		return nil, ErrNoWritableFields
 	}
 	sqlBuilder.WriteString(" where `id`=?")
 	params = append(params, id)
@@ -58,32 +68,14 @@ func BuildUpdate(tableName string, id int64, limitFields map[string]bool, fields
 	}, nil
 }
 
-func getUpdateFieldValue(value *Value) interface{} {
-	if value == nil {
-		return nil
+func updateValue(v *Value) (any, error) {
+	switch v.GetValueType() {
+	case ValueType_Null:
+		return nil, nil
+	case ValueType_Int, ValueType_Doubel, ValueType_String, ValueType_Bool, ValueType_Time, ValueType_Status:
+		if value := getConditionFieldValue(&Condition{Value: v}); value != nil {
+			return value, nil
+		}
 	}
-	switch value.ValueType {
-	case ValueType_Int:
-		return value.IntValue
-	case ValueType_Doubel:
-		return value.DoubleValue
-	case ValueType_String:
-		if value.StringValue == "" {
-			return nil
-		}
-		return value.StringValue
-	case ValueType_Bool:
-		return value.BoolValue
-	case ValueType_Time:
-		if value.IntValue == 0 {
-			return nil
-		}
-		return time.Unix(0, value.IntValue)
-	case ValueType_Status:
-		if value.IntValue <= 0 {
-			return nil
-		}
-		return value.IntValue
-	}
-	return nil
+	return nil, errors.New("缺少值或值类型无效")
 }
