@@ -15,7 +15,7 @@ import (
 func TestDefaultTLSRejectsUnknownAuthorityAndExplicitCAWorks(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer server.Close()
-	for _, transport := range []http.RoundTripper{BuildTransport(), BuildDNSCacheTransport()} {
+	for _, transport := range []http.RoundTripper{BuildTransport(), NewTransport(WithDNSCache(nil))} {
 		tlsConfig := transport.(*http.Transport).TLSClientConfig
 		if tlsConfig.InsecureSkipVerify || tlsConfig.MinVersion < tls.VersionTLS12 {
 			t.Fatal("insecure transport default")
@@ -42,7 +42,7 @@ func TestInjectedCookieJarSurvivesInitialization(t *testing.T) {
 		http.SetCookie(w, &http.Cookie{Name: "fixture", Value: "public-example", Path: "/"})
 	}))
 	defer server.Close()
-	client := NewClientWithCookieJar(jar, zap.NewNop())
+	client := NewClient(zap.NewNop(), WithCookieJar(jar))
 	defer client.GetClient().CloseIdleConnections()
 	if client.GetClient().Jar != jar {
 		t.Fatal("injected jar replaced")

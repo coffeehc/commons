@@ -2,18 +2,23 @@ package cryptos
 
 import (
 	"crypto/aes"
-	"github.com/coffeehc/base/errors"
-	"github.com/coffeehc/base/log"
-	"go.uber.org/zap"
+	"errors"
 )
 
+// DataMasker 保留历史协议约定的外部变换。
+type DataMasker interface {
+	Mark([]byte)
+	UnMark([]byte)
+}
+
+// DataEncode 写入旧格式，仅供现有协议迁移。
+// Deprecated: 新业务使用受托管的密钥服务。
 func DataEncode(data []byte, mask DataMasker) ([]byte, error) {
 	key := GetRandBytes(16)
 	vi := GetRandBytes(aes.BlockSize)
 	dist, err := AesCBCEncrypt(data, key, vi, PKCS7_PADDING)
 	if err != nil {
-		log.Warn("AESEncrypt失败", zap.Error(err))
-		return nil, errors.ConverError(err)
+		return nil, err
 	}
 	if mask != nil {
 		mask.Mark(key)
@@ -30,12 +35,13 @@ func DataEncode(data []byte, mask DataMasker) ([]byte, error) {
 	return sourceData, nil
 }
 
+// DataDecode 仅读取旧协议，异常长度统一返回错误。
+// Deprecated: 存量迁移完成后停用。
 func DataDecode(sourceData []byte, mask DataMasker) ([]byte, error) {
-	//sourceData, err := base64.RawStdEncoding.DecodeString(token)
-	//if err != nil {
-	//	log.Warn("解析Token失败", zap.Error(err))
-	//	return nil, errors.MessageError("token非法")
-	//}
+	const overhead = 4 + 16 + aes.BlockSize
+	if len(sourceData) < overhead+aes.BlockSize || (len(sourceData)-overhead)%aes.BlockSize != 0 {
+		return nil, errLegacyData
+	}
 	dist := sourceData[4:]
 	key := make([]byte, 16)
 	data := make([]byte, len(dist)-16)
@@ -51,8 +57,9 @@ func DataDecode(sourceData []byte, mask DataMasker) ([]byte, error) {
 
 	data, err := AesCBCDecrypt(data[aes.BlockSize:], key, data[:aes.BlockSize], PKCS7_PADDING)
 	if err != nil {
-		log.Warn("Token解码失败", zap.Error(err))
-		return nil, errors.MessageError("token非法")
+		return nil, errLegacyData
 	}
 	return data, nil
 }
+
+var errLegacyData = errors.New("历史数据格式无效")

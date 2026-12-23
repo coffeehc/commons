@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/coffeehc/commons/utils"
+	"github.com/coffeehc/commons/timeutil"
 )
 
 func TestWriteContracts(t *testing.T) {
@@ -53,7 +53,7 @@ func TestProjectionAndValues(t *testing.T) {
 }
 
 func TestMinuteAlignment(t *testing.T) {
-	at := func(m int) int64 { return time.Date(2026, 1, 1, 10, m, 0, 0, utils.TimeLocatioin).UnixNano() }
+	at := func(m int) int64 { return time.Date(2026, 1, 1, 10, m, 0, 0, timeutil.Location()).UnixNano() }
 	r := &StatisticsTimeRange{Type: RangeType_MinuteN, Start: at(7), End: at(61), Interval: 25}
 	if got := r.GetTimestamps(); !reflect.DeepEqual(got, []int64{at(0), at(25), at(50), at(60), at(85)}) {
 		t.Fatal(got)

@@ -10,25 +10,57 @@ import (
 	"time"
 
 	"github.com/coffeehc/base/errors"
-	"github.com/coffeehc/commons/sequences"
 	"github.com/coffeehc/commons/sqlbuilder"
-	"github.com/coffeehc/commons/utils"
+	"github.com/coffeehc/commons/timeutil"
 	"github.com/gofiber/fiber/v3"
 )
 
+// QueryPolicy 由端点确定最大页大小、未知参数策略和无时区日期的解释。
+type QueryPolicy struct {
+	MaxPageSize   int64
+	RejectUnknown bool
+	RequirePage   bool
+	Location      *time.Location
+}
+
+// ParseQuery 默认忽略未知筛选字段，保留存储层分页限制。
 func ParseQuery(c fiber.Ctx, pageIndexOffset int64, fieldMap map[string]FieldDefined, initCondition []*sqlbuilder.Condition) (*sqlbuilder.Query, error) {
+	return ParseQueryWithPolicy(c, pageIndexOffset, fieldMap, initCondition, QueryPolicy{})
+}
+
+// ParseQueryWithPolicy 在构造独立查询对象前校验筛选与排序权限。
+func ParseQueryWithPolicy(c fiber.Ctx, pageIndexOffset int64, fieldMap map[string]FieldDefined, initCondition []*sqlbuilder.Condition, policy QueryPolicy) (*sqlbuilder.Query, error) {
+	if policy.Location == nil {
+		policy.Location = timeutil.Location()
+	}
+	if policy.MaxPageSize < 0 || policy.MaxPageSize > MaxSafeInteger {
+		return nil, ErrInvalidPagination
+	}
 	params, err := url.ParseQuery(string(c.Request().URI().QueryString()))
 	if err != nil {
 		return nil, ErrInvalidPagination
 	}
-	for k, vs := range params {
-		_, field := fieldMap[k]
-		if (field || k == "page_size" || k == "page_index" || k == "return_total" || k == "sort" || strings.HasPrefix(k, "sort_")) && len(vs) != 1 {
+	for k, values := range params {
+		def, field := fieldMap[k]
+		control := k == "page_size" || k == "page_index" || k == "return_total" || k == "sort" || strings.HasPrefix(k, "sort_")
+		if !control && !field {
+			if policy.RejectUnknown {
+				return nil, errors.MessageError("未知查询参数")
+			}
+			continue
+		}
+		if field && control {
+			return nil, errors.MessageError("字段与分页或排序参数冲突")
+		}
+		if len(values) > 1 && (control || !def.AllowRepeated || !isArray(def.VType) || def.Convert != nil) {
 			return nil, fmt.Errorf("参数 %s 重复", k)
+		}
+		if field && def.SortOnly {
+			return nil, errors.MessageError("字段禁止筛选")
 		}
 	}
 	page := &sqlbuilder.PageQuery{}
-	if pageIndexOffset < 0 {
+	if pageIndexOffset < 0 || (policy.RequirePage && (!params.Has("page_index") || !params.Has("page_size"))) {
 		return nil, ErrInvalidPagination
 	}
 	for key, dst := range map[string]*int64{"page_size": &page.PageSize, "page_index": &page.PageIndex} {
@@ -41,8 +73,18 @@ func ParseQuery(c fiber.Ctx, pageIndexOffset int64, fieldMap map[string]FieldDef
 	}
 	page.PageIndex = max(0, page.PageIndex-pageIndexOffset)
 	size := page.PageSize
+	if size == 0 && policy.RequirePage {
+		return nil, ErrInvalidPagination
+	}
 	if size == 0 {
 		size = sqlbuilder.DefaultPageSize
+	}
+	if policy.MaxPageSize > 0 {
+		if page.PageSize > policy.MaxPageSize {
+			return nil, ErrInvalidPagination
+		}
+		size = min(size, policy.MaxPageSize)
+		page.PageSize = size
 	}
 	if _, err := sqlbuilder.PageOffset(page.PageIndex, size, MaxSafeInteger); err != nil {
 		return nil, ErrInvalidPagination
@@ -54,19 +96,15 @@ func ParseQuery(c fiber.Ctx, pageIndexOffset int64, fieldMap map[string]FieldDef
 			return nil, ErrInvalidPagination
 		}
 	}
-	if params.Has("sort") {
-		for _, k := range strings.Split(params.Get("sort"), ",") {
-			dir := params.Get("sort_" + k)
-			if _, ok := fieldMap[k]; !ok || (dir != "asc" && dir != "desc") {
-				return nil, errors.MessageError("排序参数错误")
-			}
-		}
-	}
-	conditions, err := ParseCondition(c, fieldMap, initCondition)
+	orders, err := parseOrders(params, fieldMap, true)
 	if err != nil {
 		return nil, err
 	}
-	return &sqlbuilder.Query{Page: page, ReturnTotal: total, Conditions: conditions, OrderConditions: ParseOrderConditions(c, fieldMap)}, nil
+	conditions, err := parseConditions(c, fieldMap, initCondition, params, policy.Location)
+	if err != nil {
+		return nil, err
+	}
+	return &sqlbuilder.Query{Page: page, ReturnTotal: total, Conditions: conditions, OrderConditions: orders}, nil
 }
 
 func queryBool(v string) (bool, error) {
@@ -79,7 +117,12 @@ func queryBool(v string) (bool, error) {
 	return false, errors.MessageError("布尔参数错误")
 }
 
+// FieldDefined 将外部字段映射到受控列，Operator 固定由服务端指定。
 type FieldDefined struct {
+	FilterOnly bool
+	SortOnly   bool
+	// AllowRepeated 仅允许内置数组转换器合并多个同名参数。
+	AllowRepeated bool
 	VType         sqlbuilder.ValueType
 	RealFieldName string
 	Operator      string
@@ -98,43 +141,66 @@ func ParsePageQuery(c fiber.Ctx, pageIndexOffset int64) *sqlbuilder.PageQuery {
 	}
 }
 
-func ParseOrderConditions(c fiber.Ctx, fieldMap map[string]FieldDefined) []*sqlbuilder.OrderCondition {
-	keys := strings.Split(c.Query("sort"), ",")
-	conditions := make([]*sqlbuilder.OrderCondition, 0, len(keys)+1)
-	seen := map[string]bool{}
-	if def, ok := fieldMap["start_id"]; ok && (def.Operator == "<" || def.Operator == ">") {
-		direction := "asc"
-		if def.Operator == "<" {
-			direction = "desc"
-		}
-		conditions = append(conditions, &sqlbuilder.OrderCondition{Name: def.RealFieldName, Order: direction})
-		seen[def.RealFieldName] = true
+// ParseOrderConditions 单独解析排序，跳过无效项。完整列表入口对无效项返回错误。
+func ParseOrderConditions(c fiber.Ctx, fields map[string]FieldDefined) []*sqlbuilder.OrderCondition {
+	params, err := url.ParseQuery(string(c.Request().URI().QueryString()))
+	if err != nil {
+		return nil
 	}
-	for _, key := range keys {
-		defined, ok := fieldMap[key]
-		if !ok {
-			continue
-		}
-		if seen[defined.RealFieldName] {
-			continue
-		}
-		seen[defined.RealFieldName] = true
-		v := c.Query("sort_" + key)
-		if v != "asc" && v != "desc" {
-			continue
-		}
-		conditions = append(conditions, &sqlbuilder.OrderCondition{
-			Name:  defined.RealFieldName,
-			Order: strings.Clone(v),
-		})
-	}
-	return conditions
+	orders, _ := parseOrders(params, fields, false)
+	return orders
 }
 
-func ParseCondition(c fiber.Ctx, fieldMap map[string]FieldDefined, initCondition []*sqlbuilder.Condition) ([]*sqlbuilder.Condition, error) {
+func parseOrders(params url.Values, fields map[string]FieldDefined, strict bool) ([]*sqlbuilder.OrderCondition, error) {
+	var orders []*sqlbuilder.OrderCondition
+	cursorColumn, cursorOrder := "", ""
+	if def, ok := fields["start_id"]; ok && (def.Operator == "<" || def.Operator == ">") {
+		cursorColumn, cursorOrder = def.RealFieldName, "asc"
+		if def.Operator == "<" {
+			cursorOrder = "desc"
+		}
+		orders = append(orders, &sqlbuilder.OrderCondition{Name: cursorColumn, Order: cursorOrder})
+	}
+	sorts, columns := map[string]bool{}, map[string]bool{}
+	if params.Has("sort") {
+		for k := range strings.SplitSeq(params.Get("sort"), ",") {
+			dir := params.Get("sort_" + k)
+			def, ok := fields[k]
+			col := def.RealFieldName
+			if !ok || k == "" || col == "" || def.FilterOnly || sorts[k] || columns[col] || (dir != "asc" && dir != "desc") || (col == cursorColumn && dir != cursorOrder) {
+				if strict {
+					return nil, errors.MessageError("排序参数错误")
+				}
+				continue
+			}
+			sorts[k], columns[col] = true, true
+			if col != cursorColumn {
+				orders = append(orders, &sqlbuilder.OrderCondition{Name: col, Order: dir})
+			}
+		}
+	}
+	if strict {
+		for key := range params {
+			if k, ok := strings.CutPrefix(key, "sort_"); ok && !sorts[k] {
+				return nil, errors.MessageError("排序方向缺少对应字段")
+			}
+		}
+	}
+	return orders, nil
+}
+
+func isArray(kind sqlbuilder.ValueType) bool {
+	switch kind {
+	case sqlbuilder.ValueType_IntArray, sqlbuilder.ValueType_Statuses, sqlbuilder.ValueType_PgIntArray, sqlbuilder.ValueType_StringArray, sqlbuilder.ValueType_PgStringArray, sqlbuilder.ValueType_DoubleArray, sqlbuilder.ValueType_PgFloatArray, sqlbuilder.ValueType_TimeArray:
+		return true
+	}
+	return false
+}
+
+func parseConditions(c fiber.Ctx, fieldMap map[string]FieldDefined, initCondition []*sqlbuilder.Condition, params url.Values, loc *time.Location) ([]*sqlbuilder.Condition, error) {
 	keys := make([]string, 0, len(fieldMap))
 	for k := range fieldMap {
-		if c.Request().URI().QueryArgs().Has(k) {
+		if params.Has(k) {
 			keys = append(keys, k)
 		}
 	}
@@ -142,7 +208,7 @@ func ParseCondition(c fiber.Ctx, fieldMap map[string]FieldDefined, initCondition
 	conditions := append(make([]*sqlbuilder.Condition, 0, len(initCondition)+len(keys)), initCondition...)
 	for _, k := range keys {
 		def := fieldMap[k]
-		v := c.Query(k)
+		v := strings.Join(params[k], ",")
 		if def.Convert != nil {
 			value, err := def.Convert(c, k)
 			if err != nil {
@@ -156,7 +222,7 @@ func ParseCondition(c fiber.Ctx, fieldMap map[string]FieldDefined, initCondition
 		if v == "_all" && def.VType == sqlbuilder.ValueType_Bool {
 			continue
 		}
-		value, err := parseValue(v, def.VType)
+		value, err := parseValue(v, def.VType, loc)
 		if err != nil {
 			return nil, errors.MessageError("参数错误: " + k)
 		}
@@ -165,7 +231,7 @@ func ParseCondition(c fiber.Ctx, fieldMap map[string]FieldDefined, initCondition
 	return conditions, nil
 }
 
-func parseValue(v string, kind sqlbuilder.ValueType) (*sqlbuilder.Value, error) {
+func parseValue(v string, kind sqlbuilder.ValueType, loc *time.Location) (*sqlbuilder.Value, error) {
 	p := &sqlbuilder.Value{ValueType: kind}
 	invalid := errors.MessageError("无效筛选值")
 	if v == "" || v == "null" || v == "undefined" {
@@ -199,7 +265,7 @@ func parseValue(v string, kind sqlbuilder.ValueType) (*sqlbuilder.Value, error) 
 			scalar = sqlbuilder.ValueType_Time
 		}
 		for s := range strings.SplitSeq(v, ",") {
-			item, e := parseValue(s, scalar)
+			item, e := parseValue(s, scalar, loc)
 			if e != nil {
 				return nil, invalid
 			}
@@ -217,7 +283,7 @@ func parseValue(v string, kind sqlbuilder.ValueType) (*sqlbuilder.Value, error) 
 	case sqlbuilder.ValueType_Bool:
 		p.BoolValue, err = queryBool(v)
 	case sqlbuilder.ValueType_Time:
-		t, e := time.Parse(utils.Format_TIME_YYYY_MM_DD_hh_mm_ss, v)
+		t, e := time.ParseInLocation(time.DateTime, v, loc)
 		if e != nil || !time.Unix(0, t.UnixNano()).Equal(t) {
 			return nil, invalid
 		}
@@ -238,29 +304,4 @@ func GetInt64FromContext(c fiber.Ctx, key string) int64 {
 func GetBoolFromContext(c fiber.Ctx, key string) bool {
 	v := c.Query(key)
 	return v == "true" || v == "1"
-}
-
-func GetTimeFormQuery(c fiber.Ctx, key, layout string) (bool, time.Time, error) {
-	timeStr := c.Query(key)
-	if timeStr == "" {
-		return false, time.Time{}, nil
-	}
-	t, err := time.Parse(layout, timeStr)
-	if err != nil {
-		return false, time.Time{}, errors.MessageError("时间解析失败")
-	}
-	return true, t, nil
-}
-
-// b6211fdd280145
-func Int64IdDecodeConvert(value string) (string, error) {
-	if len(value) > 15 {
-		return value, nil
-	}
-	id := utils.Int64IdDecode(value)
-	t := sequences.ParseSequenceToTime(id)
-	if id == 0 || math.Abs(float64(time.Now().Sub(t))) > float64(time.Hour*24*365*3) {
-		id, _ = strconv.ParseInt(value, 10, 64)
-	}
-	return strconv.FormatInt(id, 10), nil
 }

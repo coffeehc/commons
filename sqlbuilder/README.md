@@ -16,6 +16,10 @@
 
 `BuildUpdate` 要求非零 ID，按白名单选择字段。省略字段表示不修改，显式空串、零、false 和 Unix 时间戳零可以写入。写入 SQL NULL 使用 `NewValueWithNull()`。不传 nil 值冒充 NULL。重复写列、无效值或没有可写字段均报错，最后一种可用 `errors.Is(err, sqlbuilder.ErrNoWritableFields)` 识别。使用 `skipEmpty` 时应先判断构造结果再决定是否添加字段。
 
+需要整次拒绝越权列时使用 `BuildUpdateStrict`，混合包含可写和不可写字段时也不生成 SQL。原 `BuildUpdate` 保持按白名单过滤。两者均由存储层提供白名单。
+
 ## 统计
 
 `StatisticsTimeRange` 使用 Unix 纳秒。`GetTimestamps` 生成覆盖半开区间的桶边界，包括首桶起点和末桶右边界。按 UTC+8 日历对齐，周一开始一周，`MinuteN` 允许 1 到 60 分钟，每个整点重新对齐。MySQL 用 `BuildTimeStamp`，PostgreSQL 用 `BuildPostgresTimeStamp`。查询时保证会话时区和统计口径一致，并保留实际起止时间条件。
+
+需要显式处理错误时使用 `Boundaries(loc, limit)`。limit 取 1 至 MaxBuckets（100000），最多返回 limit + 1 个完整边界。无效范围、超过预算或纳秒溢出时返回错误。默认 GetTimestamps 在超限或溢出时返回 nil，旧版空范围或错误间隔仍返回单个起点。无时区 HTTP 日期默认与 UTC+8 分桶一致。显式修改时区时同步调整 HTTP 解析、统计与数据库会话。

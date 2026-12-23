@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/coffeehc/commons/utils"
+	"github.com/coffeehc/commons/timeutil"
 )
 
 func (r *StatisticsTimeRange) valid() bool {
@@ -40,7 +40,10 @@ func (r *StatisticsTimeRange) BuildPostgresTimeStamp(col string) (string, error)
 	return fmt.Sprintf("date_trunc('%s', %s)", unit, col), nil
 }
 
-// GetTimestamps 从覆盖 Start 的桶起点开始，保留覆盖 End 的右边界。每小时重新对齐分钟桶。
+// MaxBuckets 限制单次展开的桶数，返回的时间边界最多多一个。
+const MaxBuckets = 100000
+
+// GetTimestamps 按默认业务时区生成边界。超出资源或时间范围时返回 nil。
 func (r *StatisticsTimeRange) GetTimestamps() []int64 {
 	if r == nil {
 		return nil
@@ -48,7 +51,15 @@ func (r *StatisticsTimeRange) GetTimestamps() []int64 {
 	if !r.valid() || r.Start >= r.End {
 		return []int64{r.Start}
 	}
-	loc := utils.TimeLocatioin
+	times, _ := r.Boundaries(timeutil.Location(), MaxBuckets)
+	return times
+}
+
+// Boundaries 返回覆盖起止时间的完整边界，单位为 Unix 纳秒。禁止静默返回部分结果。
+func (r *StatisticsTimeRange) Boundaries(loc *time.Location, limit int) ([]int64, error) {
+	if !r.valid() || r.Start >= r.End || loc == nil || limit < 1 || limit > MaxBuckets {
+		return nil, fmt.Errorf("sqlbuilder: 无效统计范围、时区或桶数上限")
+	}
 	t := time.Unix(0, r.Start).In(loc)
 	y, m, d := t.Date()
 	h, minute := t.Hour(), t.Minute()
@@ -62,7 +73,7 @@ func (r *StatisticsTimeRange) GetTimestamps() []int64 {
 		fallthrough
 	case RangeType_Week:
 		if r.Type == RangeType_Week {
-			d -= (int(t.Weekday()) + 6) % 7
+			y, m, d = timeutil.WeekStart(t).Date()
 		}
 		fallthrough
 	case RangeType_Day:
@@ -76,10 +87,13 @@ func (r *StatisticsTimeRange) GetTimestamps() []int64 {
 	}
 	t = time.Date(y, m, d, h, minute, 0, 0, loc)
 	if t.UnixNano() > r.Start {
-		return nil
+		return nil, fmt.Errorf("sqlbuilder: 统计起点溢出")
 	}
 	times := []int64{t.UnixNano()}
 	for t.UnixNano() < r.End {
+		if len(times) > limit {
+			return nil, fmt.Errorf("sqlbuilder: 统计超过 %d 个桶", limit)
+		}
 		prev := t.UnixNano()
 		switch r.Type {
 		case RangeType_Year:
@@ -96,9 +110,9 @@ func (r *StatisticsTimeRange) GetTimestamps() []int64 {
 			t = t.Add(time.Duration(min(step, 60-t.Minute())) * time.Minute)
 		}
 		if t.UnixNano() <= prev {
-			break
+			return nil, fmt.Errorf("sqlbuilder: 统计终点溢出")
 		}
 		times = append(times, t.UnixNano())
 	}
-	return times
+	return times, nil
 }

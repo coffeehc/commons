@@ -3,6 +3,7 @@ package coder
 import (
 	"encoding/binary"
 	"errors"
+
 	"google.golang.org/protobuf/proto"
 )
 
@@ -17,9 +18,11 @@ var (
 	JsonCoder   = jsonCoder{}
 	PBCoder     = pbCoder{}
 	Uint64Coder = uint64Coder{}
-	Int64Coder  = int64Coder{}
-	Uint32Coder = uint32Coder{}
-	Int32Coder  = int32Coder{}
+	Int64Coder  = int64Coder{binary.BigEndian}
+	// Int64LECoder 用于历史小端整数数据。
+	Int64LECoder = int64Coder{binary.LittleEndian}
+	Uint32Coder  = uint32Coder{}
+	Int32Coder   = int32Coder{}
 )
 
 type byteCoder struct {
@@ -63,15 +66,6 @@ func (stringCoder) Unmarshal(data []byte, target interface{}) error {
 
 type jsonCoder struct{}
 
-//func (jsonCoder) Marshal(obj interface{}) ([]byte, error) {
-//	return sonic.Marshal(obj)
-//	//return json.Marshal(obj)
-//}
-//func (jsonCoder) Unmarshal(data []byte, target interface{}) error {
-//	//return json.Unmarshal(data, target)
-//	return sonic.Unmarshal(data, target)
-//}
-
 type pbCoder struct{}
 
 func (pbCoder) Marshal(obj interface{}) ([]byte, error) {
@@ -111,22 +105,22 @@ func (uint64Coder) Unmarshal(data []byte, target interface{}) error {
 	return errors.New("对象不是*uint64类型")
 }
 
-type int64Coder struct{}
+type int64Coder struct{ order binary.ByteOrder }
 
-func (int64Coder) Marshal(obj interface{}) ([]byte, error) {
+func (c int64Coder) Marshal(obj interface{}) ([]byte, error) {
 	i, ok := obj.(int64)
 	if ok {
 		data := make([]byte, 8)
-		binary.BigEndian.PutUint64(data, uint64(i))
+		c.order.PutUint64(data, uint64(i))
 		return data, nil
 	}
 	return nil, errors.New("对象不是int64类型")
 
 }
-func (int64Coder) Unmarshal(data []byte, target interface{}) error {
+func (c int64Coder) Unmarshal(data []byte, target interface{}) error {
 	iptr, ok := target.(*int64)
 	if ok && iptr != nil && len(data) == 8 {
-		*iptr = int64(binary.BigEndian.Uint64(data))
+		*iptr = int64(c.order.Uint64(data))
 		return nil
 	}
 	return errors.New("对象不是*int64类型")
@@ -141,7 +135,7 @@ func (uint32Coder) Marshal(obj interface{}) ([]byte, error) {
 		binary.BigEndian.PutUint32(data, i)
 		return data, nil
 	}
-	return nil, errors.New("对象不是uint64类型")
+	return nil, errors.New("对象不是uint32类型")
 
 }
 func (uint32Coder) Unmarshal(data []byte, target interface{}) error {
@@ -150,7 +144,7 @@ func (uint32Coder) Unmarshal(data []byte, target interface{}) error {
 		*iptr = binary.BigEndian.Uint32(data)
 		return nil
 	}
-	return errors.New("对象不是*uint64类型")
+	return errors.New("对象不是*uint32类型")
 }
 
 type int32Coder struct{}
@@ -162,7 +156,7 @@ func (int32Coder) Marshal(obj interface{}) ([]byte, error) {
 		binary.BigEndian.PutUint32(data, uint32(i))
 		return data, nil
 	}
-	return nil, errors.New("对象不是int64类型")
+	return nil, errors.New("对象不是int32类型")
 
 }
 func (int32Coder) Unmarshal(data []byte, target interface{}) error {
@@ -171,5 +165,5 @@ func (int32Coder) Unmarshal(data []byte, target interface{}) error {
 		*iptr = int32(binary.BigEndian.Uint32(data))
 		return nil
 	}
-	return errors.New("对象不是*int64类型")
+	return errors.New("对象不是*int32类型")
 }

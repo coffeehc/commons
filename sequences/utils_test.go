@@ -1,16 +1,23 @@
 package sequences
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
-func TestLayout(t *testing.T) {
-	for _, id := range []int64{1, 1<<18 - 1, 123456789012345678} {
-		n := ParseSequenceToTime(id).UnixNano()
-		if BuildMinSequence(n) > id || BuildMixSequence(n) < id || SequenceNoToId(SequenceIdToNo(id)) != id {
-			t.Fatal(id)
+func TestNumber(t *testing.T) {
+	for _, id := range []int64{math.MinInt64, -1, 0, 1, 1<<18 - 1, 123456789012345678, math.MaxInt64} {
+		ms := ParseSequenceToTime(id).UnixMilli()
+		got, err := ParseNumber(FormatNumber(id))
+		if err != nil || got != id || id < MinID(ms) || id > MaxID(ms) {
+			t.Fatal(id, got, err)
 		}
 	}
-	for _, s := range []string{"", "1", "20251201000000000zzzzzz"} {
-		if SequenceNoToId(s) != 0 {
+	if got := FormatNumber(MaxID(1767196800000)); got != "202601010000000000" {
+		t.Fatal(got)
+	}
+	for _, s := range []string{"", "1", "20251201000000000zzzzzz", "999901010000000000", "202602300000000000"} {
+		if _, err := ParseNumber(s); err == nil {
 			t.Fatal(s)
 		}
 	}

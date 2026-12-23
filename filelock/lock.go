@@ -38,6 +38,11 @@ func Acquire(path string) (*Lock, error) {
 	if err != nil {
 		return nil, err
 	}
+	dir, err := filepath.EvalSymlinks(filepath.Dir(lockPath))
+	if err != nil {
+		return nil, err
+	}
+	lockPath = filepath.Join(dir, filepath.Base(lockPath))
 	activeLocks.mutex.Lock()
 	if _, exists := activeLocks.owners[lockPath]; exists {
 		activeLocks.mutex.Unlock()

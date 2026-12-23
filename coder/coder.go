@@ -1,5 +1,4 @@
-//go:build !freebsd
-
+// Package coder 提供序列化契约和按固定字节序编解码的基础类型。
 package coder
 
 import (
@@ -7,7 +6,6 @@ import (
 )
 
 func (jsonCoder) Marshal(obj interface{}) ([]byte, error) {
-	// return sonic.Marshal(obj)
 	return json.Marshal(obj)
 }
 func (jsonCoder) Unmarshal(data []byte, target interface{}) error {

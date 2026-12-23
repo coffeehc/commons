@@ -11,6 +11,15 @@ var ErrNoWritableFields = errors.New("sqlbuilder: 没有可写字段")
 
 // BuildUpdate 按白名单更新，所有显式传入的条件都必须有效。
 func BuildUpdate(tableName string, id int64, limitFields map[string]bool, fields []*Field, conditions []*Condition) (*SqlContext, error) {
+	return buildUpdate(tableName, id, limitFields, fields, conditions, false)
+}
+
+// BuildUpdateStrict 拒绝整次包含非白名单字段的请求，避免只更新部分字段。
+func BuildUpdateStrict(tableName string, id int64, limitFields map[string]bool, fields []*Field, conditions []*Condition) (*SqlContext, error) {
+	return buildUpdate(tableName, id, limitFields, fields, conditions, true)
+}
+
+func buildUpdate(tableName string, id int64, limitFields map[string]bool, fields []*Field, conditions []*Condition, strict bool) (*SqlContext, error) {
 	if !validColumn(tableName) {
 		return nil, fmt.Errorf("sqlbuilder: 无效表名")
 	}
@@ -27,6 +36,9 @@ func BuildUpdate(tableName string, id int64, limitFields map[string]bool, fields
 		colName := field.GetColName()
 		limitField, ok := limitFields[colName]
 		if !ok || !limitField {
+			if strict {
+				return nil, fmt.Errorf("sqlbuilder: 字段 %q 不允许更新", colName)
+			}
 			continue
 		}
 		if !isIdentifierPart(colName) || seen[colName] {

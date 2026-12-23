@@ -8,7 +8,7 @@
 
 `SendSuccess`、`SendError`、`SendErrorWithRedirect`、`SendErrors` 保留既有外壳与 protobuf 协商。`SendError` 接收明确可公开的文本；`SendErrors` 只公开明确分类的 `base/errors.MessageError` 消息。未知、系统、数据库或混合组合错误统一使用“系统内部错误”。包装层文本不会外泄；组合中的系统/未知错误优先于公开业务消息。响应不附带底层错误或原始请求数据。
 
-既有 protobuf 字段编号和宽松 `ParseQuery` 不变。统一错误 helper 使用 `SendPBError` 时，修正其原先忽略 `statusCode` 的问题；`SendPBErrors` 与 JSON 使用相同安全分类。有效 PB 响应字节由固定 golden 数据验证。PB 序列化失败仍遵循 commons 既有 `SendPBSuccess` 行为；已删除的旧 httpx helper 不再提供独立异常状态语义。
+既有 protobuf 字段编号不变。解码失败返回错误，不记录原始载荷。统一错误 helper 使用 `SendPBError` 时，修正其原先忽略 `statusCode` 的问题；`SendPBErrors` 与 JSON 使用相同安全分类。有效 PB 响应字节由固定 golden 数据验证。PB 序列化失败仍遵循 commons 既有 `SendPBSuccess` 行为；已删除的旧 httpx helper 不再提供独立异常状态语义。
 
 ## 列表载荷
 
@@ -38,7 +38,7 @@ page.NextCursor = webfacade.EndCursor() // 输出 next_cursor: null
 
 ## 构造公共 Query
 
-`ParseQuery` 返回 [sqlbuilder.Query](../sqlbuilder/README.md)。分页字段可省略，页码按 `pageIndexOffset` 转为从零开始。识别的重复参数、非规范页码、坏布尔值、无效时间、空集合、数组中任一坏值、未知排序键和缺失或错误的排序方向都会报错。布尔值接受 `true/false/1/0`，布尔筛选的 `_all` 表示不筛选。
+`ParseQuery` 返回 [sqlbuilder.Query](../sqlbuilder/README.md)。分页字段可省略，页码按 `pageIndexOffset` 转为从零开始。除显式允许的重复数组参数外，重复的已知参数、非规范页码、坏布尔值、无效时间、空集合、数组中任一坏值、未知排序键和缺失或错误的排序方向都会报错。布尔值接受 `true/false/1/0`，布尔筛选的 `_all` 表示不筛选。
 
 `FieldDefined` 将外部参数映射到允许的列和运算符。自定义 `Convert` 只在键出现时调用，包括显式空串。返回 `nil, nil` 表示明确跳过。`sort=name&sort_name=asc` 按映射排序。若声明了 `start_id`，首屏和续页都以该列为首要排序，`<` 对应降序，`>` 对应升序。请使用唯一且稳定的列。
 
@@ -64,3 +64,20 @@ go vet ./webfacade ./sqlbuilder
 ```
 
 本次不引入服务生命周期、DI 容器、新数据库抽象或游标编码方案。普通单测不构成真实 PostgreSQL COUNT 行为验证；业务存储需另行验证不计数路径。
+
+## 端点策略
+
+```go
+fields := map[string]webfacade.FieldDefined{
+    "ids": {RealFieldName: "id", VType: sqlbuilder.ValueType_IntArray, Operator: "in", FilterOnly: true, AllowRepeated: true},
+    "created": {RealFieldName: "created_at", SortOnly: true},
+}
+policy := webfacade.QueryPolicy{MaxPageSize: 200, RequirePage: true, RejectUnknown: true}
+query, err := webfacade.ParseQueryWithPolicy(c, 0, fields, trustedConditions, policy)
+```
+
+字段默认允许筛选和排序。FilterOnly 禁止请求主动按此字段排序，SortOnly 禁止筛选。操作符、实际列名和 Convert 由服务端声明。AllowRepeated 只对内置数组解析有效，按请求顺序合并，同名标量、自定义转换和控制字段始终拒绝重复。排序字段重复、多个别名指向同一列、方向参数孤立或与固定游标顺序冲突均报错。
+
+RequirePage 要求页码和正页大小，MaxPageSize 限制显式大小并约束缺省值。RejectUnknown 拒绝未声明的参数。普通 ParseQuery 忽略未知筛选字段。存储层仍须检查授权范围和分页上限。
+
+无时区日期按固定 UTC+8 解析，原来依赖 UTC 的端点显式指定 QueryPolicy.Location 为 time.UTC。时间值使用 Unix 纳秒。独立的 ParseCondition 已移除，使用解析结果的 Conditions。原 GetTimeFormQuery 改用按协议明确时区的 time.Parse 或 time.ParseInLocation。分页与排序参数名保留给控制字段。请求体长度限制和可信代理由宿主设置，移除无界读取、直接信任转发头和猜测 ID 进制的辅助方法。

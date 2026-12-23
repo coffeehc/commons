@@ -92,6 +92,10 @@ func (r *Resolver) get(ctx context.Context, host string, force bool) ([]string, 
 	}
 	call := r.pending[host]
 	if call == nil {
+		if len(r.pending) >= maxHosts {
+			r.mu.Unlock()
+			return nil, errors.New("DNS 未完成查询数已达上限")
+		}
 		call = &lookup{done: make(chan struct{})}
 		r.pending[host] = call
 		// 等待方单独取消，不能中断同一主机的其他等待方。

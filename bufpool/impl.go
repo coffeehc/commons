@@ -31,7 +31,8 @@ func (p *Pool) GetByte(n int) []byte {
 	return make([]byte, n, 1<<shift)
 }
 
-// Put 只归还来自对应容量级别的切片。
+// Put 只接受同一池借出的原切片，禁止用外部数组或重新限制容量的子切片归还。
+// 仅凭切片无法辨别底层分配大小。处理敏感数据时，先清零整个容量。
 func (p *Pool) Put(b []byte) {
 	n := cap(b)
 	if n < 1<<minShift || n > 1<<maxShift || n&(n-1) != 0 {

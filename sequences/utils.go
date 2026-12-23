@@ -1,56 +1,44 @@
 package sequences
 
 import (
-	"fmt"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/coffeehc/commons/utils"
+	"github.com/coffeehc/commons/timeutil"
 )
 
-// ParseSequenceToTime 解析 ID 的创建时间。
-func ParseSequenceToTime(sequenceID int64) time.Time {
-	unixTime := TimestampMillis(sequenceID)
-	return time.Unix(0, unixTime*millisecond)
+// ErrInvalidNumber 表示编号的时间、尾码或范围无效。
+var ErrInvalidNumber = errors.New("sequences: 编号无效")
+
+const numberLayout = "20060102150405.000"
+
+// MaxID 返回指定 Unix 毫秒的最大 ID。
+func MaxID(ms int64) int64 { return MinID(ms) | nonceMask }
+
+// ParseSequenceToTime 从 ID 提取创建时间，不经纳秒转换，避免溢出。
+func ParseSequenceToTime(id int64) time.Time { return time.UnixMilli(TimestampMillis(id)) }
+
+// FormatNumber 保留历史 UTC+8 毫秒日期和大写 36 进制尾码。
+func FormatNumber(id int64) string {
+	stamp := ParseSequenceToTime(id).In(timeutil.Location()).Format(numberLayout)
+	return stamp[:14] + stamp[15:] + strings.ToUpper(strconv.FormatInt(^id&nonceMask, 36))
 }
 
-func BuildMinSequence(unixNano int64) int64 {
-	t1 := unixNano / millisecond
-	return MinID(t1)
-}
-
-func BuildMixSequence(unixNano int64) int64 {
-	t1 := unixNano / millisecond
-	return MinID(t1) | nonceMask
-}
-
-func SequenceIdToNo(sequence int64) string {
-	t := ParseSequenceToTime(sequence)
-	nonce := ^sequence & nonceMask
-	tStr := []byte(t.In(utils.TimeLocatioin).Format(utils.Format_TIME_YYYYMMDDhhmmssSSS))
-	for i := 15; i < 18; i++ {
-		tStr[i-1] = tStr[i]
+// ParseNumber 校验时间和尾码。有效的零值与解析失败由错误区分。
+func ParseNumber(number string) (int64, error) {
+	if len(number) < 18 || len(number) > 21 {
+		return 0, ErrInvalidNumber
 	}
-	return strings.ToUpper(fmt.Sprintf("%s%s", tStr[:17], strconv.FormatInt(nonce, 36)))
-}
-
-func SequenceNoToId(sequence string) int64 {
-	if len(sequence) < 18 {
-		return 0
-	}
-	tStr := make([]byte, 0, 18)
-	tStr = append([]byte(sequence[:14]), '.')
-	tStr = append(tStr, sequence[14:17]...)
-	t, err := time.ParseInLocation(utils.Format_TIME_YYYYMMDDhhmmssSSS, string(tStr), utils.TimeLocatioin)
+	t, err := time.ParseInLocation(numberLayout, number[:14]+"."+number[14:17], timeutil.Location())
 	if err != nil {
-		return 0
+		return 0, ErrInvalidNumber
 	}
-	t1 := t.UnixMilli()
-	nonce, err := strconv.ParseUint(strings.ToLower(sequence[17:]), 36, TimestampLeftShift)
-	if err != nil {
-		return 0
+	ms := t.UnixMilli()
+	nonce, err := strconv.ParseUint(number[17:], 36, TimestampLeftShift)
+	if err != nil || TimestampMillis(MinID(ms)) != ms {
+		return 0, ErrInvalidNumber
 	}
-	nonce = ^nonce & nonceMask
-	return MinID(t1) | int64(nonce)
+	return MinID(ms) | (^int64(nonce) & nonceMask), nil
 }
