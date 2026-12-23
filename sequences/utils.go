@@ -6,14 +6,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/coffeehc/base/log"
-	"go.uber.org/zap"
 )
 
-var maxFlagMask = int64(-1 ^ (-1 << TimestampLeftShift))
-
-// 从sequence中解析出时间
+// ParseSequenceToTime 解析 ID 的创建时间。
 func ParseSequenceToTime(sequenceID int64) time.Time {
 	unixTime := Epoch + (sequenceID >> TimestampLeftShift)
 	return time.Unix(0, unixTime*millisecond)
@@ -26,7 +21,7 @@ func BuildMinSequence(unixNano int64) int64 {
 
 func BuildMixSequence(unixNano int64) int64 {
 	t1 := unixNano / millisecond
-	return (t1-Epoch)<<TimestampLeftShift | maxFlagMask
+	return (t1-Epoch)<<TimestampLeftShift | nonceMask
 }
 
 func SequenceIdToNo(sequence int64) string {
@@ -40,18 +35,19 @@ func SequenceIdToNo(sequence int64) string {
 }
 
 func SequenceNoToId(sequence string) int64 {
+	if len(sequence) < 18 {
+		return 0
+	}
 	tStr := make([]byte, 0, 18)
 	tStr = append([]byte(sequence[:14]), '.')
 	tStr = append(tStr, sequence[14:17]...)
 	t, err := time.ParseInLocation(utils.Format_TIME_YYYYMMDDhhmmssSSS, string(tStr), utils.TimeLocatioin)
 	if err != nil {
-		log.Error("解析编号失败", zap.Error(err))
 		return 0
 	}
 	t1 := t.UnixNano()/millisecond - Epoch
-	nonce, err := strconv.ParseUint(strings.ToLower(sequence[17:]), 36, 64)
+	nonce, err := strconv.ParseUint(strings.ToLower(sequence[17:]), 36, TimestampLeftShift)
 	if err != nil {
-		log.Error("解析编号随机码失败", zap.Error(err))
 		return 0
 	}
 	nonce = ^nonce & nonceMask
